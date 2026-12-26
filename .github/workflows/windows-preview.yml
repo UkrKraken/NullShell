@@ -6,7 +6,6 @@ on:
     paths-ignore:
       - "docs/**"
       - "README.md"
-      - ".github/workflows/record-windows-preview.yml"
   workflow_dispatch:
 
 permissions:

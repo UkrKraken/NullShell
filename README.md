@@ -2,11 +2,11 @@
 
 Нативный прототип предпросмотра BSP для Windows 10 22H2 x64. Двоичное дерево делит рабочую область монитора между плитками. Вы можете попробовать обмен и отмену внутри окна NullShell. Программа не меняет положение, видимость или фокус других приложений по раскладке.
 
-**Статус** — проверены переносимое ядро и компиляция до стадии линковки. Запуск на Windows пока не проверен. [Результаты и ограничения](docs/TEST_REPORT.md).
+**Статус** — [GitHub Actions](https://github.com/UkrKraken/NullShell/actions/runs/51988893542) собрал и запустил release-версию на Windows Server 2025. Проверка на Windows 10 ещё предстоит. [Результаты и ограничения](docs/TEST_REPORT.md).
 
-[Тёмная тема](docs/previews/dark.svg) · [Светлая тема](docs/previews/light.svg) · [Настройки](config/default.toml) · [Восстановление](docs/RECOVERY.md)
+[Тёмная тема](docs/previews/windows-dark.png) · [Светлая тема](docs/previews/windows-light.png) · [Настройки](config/default.toml) · [Восстановление](docs/RECOVERY.md)
 
-![Офлайн-макет окна из того же списка фигур, который использует Win32](docs/previews/dark.svg)
+![Окно NullShell в режиме F6 на Windows Server 2025](docs/previews/windows-dark.png)
 
 ## Сборка и запуск на Windows
 
