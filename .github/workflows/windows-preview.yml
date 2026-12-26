@@ -3,6 +3,10 @@ name: Windows preview
 on:
   push:
     branches: [ci/windows-preview]
+    paths-ignore:
+      - "docs/**"
+      - "README.md"
+      - ".github/workflows/record-windows-preview.yml"
   workflow_dispatch:
 
 permissions:

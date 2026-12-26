@@ -1,0 +1,37 @@
+name: Record Windows preview
+on:
+  push:
+    branches: [ci/windows-preview]
+    paths: [.github/workflows/record-windows-preview.yml]
+
+permissions: {}
+
+jobs:
+  record:
+    if: github.repository == 'UkrKraken/NullShell' && github.event.before == '13b6280a6e3345c058d51f6216bac55a81fd3ea1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Verify archive from Windows run 51988893542 and record only its two PNGs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          zipfile="$RUNNER_TEMP/preview.zip"
+          gh api repos/UkrKraken/NullShell/actions/artifacts/17927059137/zip > "$zipfile"
+          echo "09e894ab588a4ed3efea40aec5aaf97efc727be5c7f46522be2bdad65f189806  $zipfile" | sha256sum --check
+          for theme in dark light; do
+            path="docs/previews/windows-$theme.png"
+            test ! -e "$path"
+            unzip -p "$zipfile" "$theme.png" > "$path"
+            file "$path" | grep 'PNG image data'
+            sha256sum "$path"
+            git add -- "$path"
+          done
+          git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Record both window captures from Windows run 51988893542'
+          git push origin HEAD:refs/heads/ci/windows-preview
