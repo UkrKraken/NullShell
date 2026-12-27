@@ -8,7 +8,15 @@
 
 ![Окно NullShell в режиме F6 на Windows Server 2025](docs/previews/windows-dark.png)
 
-## Сборка и запуск на Windows
+## Запуск без установки
+
+1. Открой [GitHub Releases](https://github.com/UkrKraken/NullShell/releases) и скачай **NullShell-windows-x64.zip** из нужной версии Preview.
+2. Распакуй архив и запусти **NullShell.exe**. Нажми F6 для просмотра примера. Закрыть программу можно через Alt+F4.
+3. При желании сравни результат `Get-FileHash .\NullShell-windows-x64.zip` с файлом `.sha256` из той же версии.
+
+GitHub Actions автоматически загружает Rust и зависимости Cargo при сборке. Код Rust и среда выполнения MSVC включены в EXE. Приложение использует системные библиотеки Windows и работает офлайн. При первом запуске оно создаёт настройки в профиле пользователя. Файл default.toml в архиве служит примером.
+
+## Самостоятельная сборка на Windows
 
 Нужны стабильный Rust с Cargo, rustfmt, Clippy и целью x86_64-pc-windows-msvc, инструменты MSVC для C++ x64 и Windows SDK. Скрипты ничего не устанавливают. Из корня репозитория в Developer PowerShell выполните
 

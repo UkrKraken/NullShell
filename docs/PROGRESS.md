@@ -25,4 +25,4 @@ AGENTS.md отсутствует. Созданы Cargo workspace из двух �
 | Проверки | scripts/{build,smoke-test,measure,capture-preview}.ps1, .github/workflows/windows-preview.yml, docs/previews/windows-{dark,light}.png |
 | Документация | docs/{PROJECT,PROGRESS,TASKS,CHANGELOG,TEST_REPORT,PERFORMANCE,RECOVERY}.md |
 
-Для проверки создана ветка ci/windows-preview. Ветка main не менялась. Публикации исполняемого релиза не было. Этап 2 не начат.
+Для проверки создана ветка ci/windows-preview. Ветка main не менялась. Пробная сборка опубликована в GitHub Releases под тегом preview-4-1. Этап 2 не начат.
