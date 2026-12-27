@@ -1,6 +1,11 @@
+mod border;
+mod events;
+mod keys;
+mod native;
 mod render;
 mod shell;
 mod snapshot;
+mod tiler;
 
 use nullshell::{
     config::{Config, Store},
@@ -17,7 +22,7 @@ use windows::{
         UI::{
             HiDpi::*,
             Input::KeyboardAndMouse::*,
-            Shell::{NIM_ADD, NIM_DELETE},
+            Shell::{NIM_ADD, NIM_DELETE, NIM_MODIFY},
             WindowsAndMessaging::*,
         },
     },
@@ -41,7 +46,7 @@ impl Model {
         } else {
             self.displays[self.current]
         };
-        self.preview = Preview::new(display, demo, self.config);
+        self.preview = Preview::new(display, demo, self.config.clone());
         self.hover = None;
     }
 
@@ -72,6 +77,9 @@ impl Model {
 
 struct App {
     model: RefCell<Model>,
+    tiler: RefCell<Option<tiler::Session>>,
+    tray: Cell<bool>,
+    fixture: Option<u32>,
     store: Store,
     icon: shell::Icon,
     taskbar_created: u32,
@@ -84,6 +92,65 @@ struct App {
 thread_local! { static APP:OnceCell<App>=const {OnceCell::new()}; }
 
 impl App {
+    fn active(&self) -> bool {
+        self.tiler
+            .try_borrow()
+            .is_ok_and(|session| session.is_some())
+    }
+
+    fn pause(&self, hwnd: HWND) -> bool {
+        let Ok(mut slot) = self.tiler.try_borrow_mut() else {
+            return false;
+        };
+        let Some(session) = slot.take() else {
+            return false;
+        };
+        drop(slot);
+        drop(session);
+        self.icon.notify(hwnd, NIM_MODIFY, false);
+        true
+    }
+
+    fn enable(&self, hwnd: HWND) {
+        if self.active() {
+            return;
+        }
+        let cfg = self.model.borrow().config.clone();
+        match tiler::Session::start(hwnd, cfg, &self.store, self.fixture) {
+            Ok(session) => {
+                let conflicts = session.conflicts().join(", ");
+                self.tiler.replace(Some(session));
+                self.icon.notify(hwnd, NIM_MODIFY, true);
+                if !conflicts.is_empty() && self.fixture.is_none() {
+                    shell::alert(Some(hwnd), &format!("{}\n{conflicts}", s::CONFLICTS));
+                }
+            }
+            Err(e) => shell::alert(Some(hwnd), &e),
+        }
+    }
+
+    fn hotkey(&self, hwnd: HWND, id: i32) {
+        let action = self
+            .tiler
+            .try_borrow()
+            .ok()
+            .and_then(|slot| slot.as_ref().and_then(|s| s.binding(id)));
+        match action {
+            Some(keys::Action::Pause) => {
+                self.pause(hwnd);
+            }
+            Some(action) => {
+                let fg = native::foreground();
+                if let Ok(mut slot) = self.tiler.try_borrow_mut()
+                    && let Some(session) = slot.as_mut()
+                {
+                    session.act(action, fg);
+                }
+            }
+            None => {}
+        }
+    }
+
     fn refresh(&self, hwnd: HWND, keep_demo: bool) {
         match snapshot::capture(&self.store) {
             Ok(displays) => {
@@ -126,7 +193,7 @@ impl App {
             }
             6 | 7 => {
                 if id == 7 {
-                    if !shell::confirm(hwnd) {
+                    if !shell::confirm(hwnd, s::CONFIRM) {
                         return;
                     }
                     if let Err(e) = self.store.reset() {
@@ -136,6 +203,9 @@ impl App {
                 }
                 match self.store.load() {
                     Ok(config) => {
+                        if self.pause(hwnd) {
+                            shell::alert(Some(hwnd), s::PAUSED);
+                        }
                         let mut m = self.model.borrow_mut();
                         m.config = config;
                         let demo = m.preview.demo;
@@ -143,6 +213,20 @@ impl App {
                     }
                     Err(e) => shell::alert(Some(hwnd), &format!("{}\n{e}", s::CONFIG_ERROR)),
                 }
+            }
+            9 => {
+                if !self.pause(hwnd) && (self.fixture.is_some() || shell::confirm(hwnd, s::OPT_IN))
+                {
+                    self.enable(hwnd);
+                }
+            }
+            10 if self.tray.get() => {
+                // SAFETY: hide only our own preview when a tray icon exists.
+                unsafe {
+                    let _ = ShowWindow(hwnd, SW_HIDE);
+                }
+                self.renderer.take();
+                return;
             }
             8 => {
                 // SAFETY: only the UI thread destroys its own top-level window.
@@ -158,7 +242,13 @@ impl App {
 
     fn menu(&self, hwnd: HWND, keyboard: bool) {
         let multiple = self.model.borrow().displays.len() > 1;
-        if let Err(e) = shell::menu(hwnd, multiple, keyboard) {
+        if let Err(e) = shell::menu(
+            hwnd,
+            multiple,
+            keyboard,
+            self.active(),
+            self.tray.get() && unsafe { IsWindowVisible(hwnd) }.as_bool(),
+        ) {
             self.store.log("menu.failed", e.code().0);
         }
     }
@@ -222,8 +312,26 @@ impl App {
             }
             WM_SIZE => invalidate(hwnd),
             WM_ERASEBKGND => return Some(LRESULT(1)),
-            WM_DISPLAYCHANGE => self.refresh(hwnd, true),
-            WM_SETTINGCHANGE if w.0 == SPI_SETWORKAREA.0 as usize => self.refresh(hwnd, true),
+            WM_TIMER if w.0 == events::TIMER => {
+                if let Ok(mut slot) = self.tiler.try_borrow_mut()
+                    && let Some(session) = slot.as_mut()
+                {
+                    session.drain();
+                }
+            }
+            WM_HOTKEY => self.hotkey(hwnd, w.0 as i32),
+            WM_DISPLAYCHANGE | WM_SETTINGCHANGE
+                if msg == WM_DISPLAYCHANGE || w.0 == SPI_SETWORKAREA.0 as usize =>
+            {
+                let paused = self.pause(hwnd);
+                self.refresh(hwnd, true);
+                if paused {
+                    shell::alert(Some(hwnd), s::PAUSED);
+                }
+            }
+            WM_ENDSESSION if w.0 != 0 => {
+                self.pause(hwnd);
+            }
             WM_DPICHANGED => {
                 // SAFETY: Windows provides the suggested RECT for this message
                 // only. Apply it exclusively to our preview HWND.
@@ -322,7 +430,8 @@ impl App {
                 _ => {}
             },
             WM_DESTROY => {
-                self.icon.notify(hwnd, NIM_DELETE);
+                self.pause(hwnd);
+                self.icon.notify(hwnd, NIM_DELETE, false);
                 self.renderer.take();
                 // SAFETY: this is the sole top-level window in the UI loop.
                 unsafe {
@@ -330,7 +439,11 @@ impl App {
                 }
             }
             id if id != 0 && id == self.taskbar_created => {
-                self.icon.notify(hwnd, NIM_ADD);
+                self.tray
+                    .set(self.icon.notify(hwnd, NIM_ADD, self.active()));
+                if !self.tray.get() {
+                    self.command(hwnd, 1);
+                }
             }
             _ => return None,
         }
@@ -362,7 +475,7 @@ fn session() -> Result<()> {
         Err(e) => (store.fallback(), Some(e)),
     };
     let displays = snapshot::capture(&store)?;
-    let preview = Preview::new(displays[0], false, config);
+    let preview = Preview::new(displays[0], false, config.clone());
     let model = Model {
         config,
         displays,
@@ -390,7 +503,22 @@ fn session() -> Result<()> {
             return Err(Error::from_thread());
         }
         let dpi = GetDpiForSystem() as i32;
+        let mut args = std::env::args_os().skip(1);
+        let mode = args.next().unwrap_or_default();
+        let fixture = if mode == "--test-windows" {
+            Some(
+                args.next()
+                    .and_then(|id| id.to_str()?.parse::<u32>().ok())
+                    .filter(|&n| n != 0)
+                    .ok_or_else(Error::empty)?,
+            )
+        } else {
+            None
+        };
         let app = App {
+            tiler: RefCell::new(None),
+            tray: Cell::new(false),
+            fixture,
             model: RefCell::new(model),
             store,
             icon,
@@ -413,12 +541,28 @@ fn session() -> Result<()> {
             Some(instance),
             None,
         )?;
-        let _ = ShowWindow(hwnd, SW_SHOW);
-        if !APP.with(|slot| slot.get().is_some_and(|a| a.icon.notify(hwnd, NIM_ADD))) {
+        let tray = APP.with(|slot| {
+            slot.get().is_some_and(|a| {
+                let ok = a.icon.notify(hwnd, NIM_ADD, false);
+                a.tray.set(ok);
+                ok
+            })
+        });
+        if mode == "--preview" || !tray {
+            let _ = ShowWindow(hwnd, SW_SHOW);
+        }
+        if !tray && fixture.is_none() {
             shell::alert(Some(hwnd), s::NO_TRAY);
         }
         if let Some(e) = warning {
             shell::alert(Some(hwnd), &format!("{}\n{e}", s::CONFIG_ERROR));
+        }
+        if fixture.is_some() {
+            APP.with(|slot| {
+                if let Some(a) = slot.get() {
+                    a.enable(hwnd);
+                }
+            });
         }
         let mut message = MSG::default();
         loop {

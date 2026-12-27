@@ -103,7 +103,7 @@ function Save-Preview([IntPtr]$Window, [int]$ProcessId, [string]$Theme) {
 
 foreach ($theme in 'dark', 'light') {
     $defaults.Replace('theme = "dark"', "theme = `"$theme`"") | Set-Content -LiteralPath $config -Encoding utf8NoBOM
-    $app = Start-Process -FilePath $exe -PassThru
+    $app = Start-Process -FilePath $exe -ArgumentList "--preview" -PassThru
     $window = [IntPtr]::Zero
     try {
         $deadline = [DateTime]::UtcNow.AddSeconds(20)

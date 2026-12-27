@@ -40,10 +40,19 @@ struct Tiling {
     outer_gap: u32,
     split_ratio: f64,
     default_split: Split,
+    #[serde(default)]
+    border_width: Option<u32>,
+    #[serde(default)]
+    border_color: Option<String>,
+    #[serde(default)]
+    exclude: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Config {
+    pub border_width: u32,
+    pub border_color: u32,
+    pub exclude: Vec<String>,
     pub theme: Theme,
     pub ratio: Ratio,
     gaps: Gaps,
@@ -72,7 +81,28 @@ impl Config {
         if t.inner_gap.max(t.outer_gap) > 256 {
             return Err(s::GAP_ERROR.into());
         }
+        let border_width = t.border_width.unwrap_or(1);
+        if border_width > 5 {
+            return Err(s::BORDER_WIDTH.into());
+        }
+        let border_color = t
+            .border_color
+            .as_deref()
+            .unwrap_or("#FFFFFF")
+            .strip_prefix('#')
+            .filter(|v| v.len() == 6 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+            .and_then(|v| u32::from_str_radix(v, 16).ok())
+            .ok_or(s::BORDER_COLOR)?;
+        if t.exclude
+            .iter()
+            .any(|name| name.contains(['/', '\\']) || !name.to_lowercase().ends_with(".exe"))
+        {
+            return Err(s::EXCLUDE_ERROR.into());
+        }
         Ok(Self {
+            border_width,
+            border_color,
+            exclude: t.exclude.into_iter().map(|s| s.to_lowercase()).collect(),
             theme: raw.theme,
             ratio: Ratio::new(t.split_ratio).ok_or(s::RATIO_ERROR)?,
             gaps: Gaps {
@@ -83,14 +113,14 @@ impl Config {
         })
     }
 
-    pub fn gaps(self, dpi: u32) -> Gaps {
+    pub fn gaps(&self, dpi: u32) -> Gaps {
         Gaps {
             inner: pixels(self.gaps.inner, dpi),
             outer: pixels(self.gaps.outer, dpi),
         }
     }
 
-    pub fn axis(self, rect: Rect) -> Axis {
+    pub fn axis(&self, rect: Rect) -> Axis {
         match self.split {
             Split::Automatic => rect.long_axis(),
             Split::Vertical => Axis::Vertical,
@@ -199,6 +229,21 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn earlier_configs_get_a_white_border_and_no_exclusions() {
+        let old = DEFAULT.split("border_width").next().unwrap();
+        assert_eq!(Config::parse(old).unwrap(), Config::default());
+        for bad in [
+            "border_width = 6",
+            r##"border_color = "#FFFF""##,
+            r#"exclude = ["C:/bin/a.exe"]"#,
+        ] {
+            assert!(Config::parse(&format!("{old}{bad}")).is_err());
+        }
+        let c = Config::parse(&format!("{old}exclude = [\"GAME.EXE\"]")).unwrap();
+        assert_eq!(c.exclude, ["game.exe"]);
+    }
+
     #[test]
     fn validate_schema_and_units() {
         for (before, after) in [

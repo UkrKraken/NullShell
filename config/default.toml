@@ -1,4 +1,4 @@
-# NullShell • только предпросмотр, без перемещения окон
+# NullShell • тайлинг включается вручную из трея
 schema_version = 1
 theme = "dark" # dark | light
 
@@ -7,3 +7,6 @@ inner_gap = 8 # DIP, 0..256
 outer_gap = 8 # DIP, 0..256
 split_ratio = 0.5 # от 0.15 до 0.85, доля первой области
 default_split = "automatic" # automatic | vertical (слева/справа) | horizontal (сверху/снизу)
+border_width = 1 # 0..5 DIP, 0 отключает рамку активного окна
+border_color = "#FFFFFF"
+exclude = [] # имена исполняемых файлов, например ["game.exe", "editor.exe"]

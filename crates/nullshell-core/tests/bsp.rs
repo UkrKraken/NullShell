@@ -163,3 +163,35 @@ fn repeated_edits_keep_ids_and_rectangles_stable() {
     }
     assert_eq!(w.layout(area, Gaps::default()), baseline);
 }
+
+#[test]
+fn directional_neighbors_prefer_shared_edges_on_offset_monitor() {
+    use nullshell_core::{Direction::*, neighbor};
+    let mut tree = pair();
+    tree.insert(Id(3), MIN, Some(Id(2)), Horizontal, Ratio::HALF);
+    let tiles = tree.layout(Rect::new(-1920, -300, 0, 780), Gaps::default());
+    assert_eq!(neighbor(&tiles, Id(1), Left), None);
+    assert_eq!(neighbor(&tiles, Id(1), Right), Some(Id(2)));
+    assert_eq!(neighbor(&tiles, Id(2), Down), Some(Id(3)));
+    assert_eq!(neighbor(&tiles, Id(3), Up), Some(Id(2)));
+    assert_eq!(neighbor(&tiles, Id(3), Left), Some(Id(1)));
+    assert_eq!(neighbor(&tiles, Id(99), Up), None);
+}
+
+#[test]
+fn grow_is_relative_to_selected_child_and_clamps() {
+    let mut tree = pair();
+    let area = Rect::new(0, 0, 1000, 800);
+    assert!(tree.grow(Id(2), 0.1));
+    assert_eq!(tree.layout(area, NONE)[1].rect.width(), 600);
+    assert!(!tree.grow(Id(1), f64::NAN));
+    for _ in 0..100 {
+        tree.grow(Id(1), 0.05);
+    }
+    assert_eq!(tree.layout(area, NONE)[0].rect.width(), 850);
+    tree.insert(Id(3), MIN, Some(Id(2)), Horizontal, Ratio::HALF);
+    tree.grow(Id(2), -9.);
+    let tiles = tree.layout(area, NONE);
+    assert_eq!(tiles[0].rect.width(), 850);
+    assert_eq!(tiles[1].rect.height(), 120);
+}

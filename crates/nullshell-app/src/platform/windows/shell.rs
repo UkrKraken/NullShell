@@ -73,7 +73,7 @@ impl Icon {
         }
     }
 
-    pub fn notify(&self, hwnd: HWND, op: NOTIFY_ICON_MESSAGE) -> bool {
+    pub fn notify(&self, hwnd: HWND, op: NOTIFY_ICON_MESSAGE, active: bool) -> bool {
         let mut data = NOTIFYICONDATAW {
             cbSize: size_of::<NOTIFYICONDATAW>() as u32,
             hWnd: hwnd,
@@ -83,7 +83,8 @@ impl Icon {
             hIcon: self.0,
             ..Default::default()
         };
-        for (dest, unit) in data.szTip.iter_mut().zip(s::TITLE.encode_utf16()) {
+        let tip = if active { s::TRAY_ON } else { s::TRAY_OFF };
+        for (dest, unit) in data.szTip.iter_mut().zip(tip.encode_utf16()) {
             *dest = unit;
         }
         // SAFETY: Shell copies this structure. Icon outlives NIM_DELETE.
@@ -99,13 +100,20 @@ impl Drop for Icon {
     }
 }
 
-pub fn menu(hwnd: HWND, multiple: bool, keyboard: bool) -> Result<()> {
+pub fn menu(hwnd: HWND, multiple: bool, keyboard: bool, active: bool, hide: bool) -> Result<()> {
     // SAFETY: owned popup stays alive throughout the nested menu loop and
     // is destroyed on all paths. No application borrow is held across it.
     unsafe {
         let handle = CreatePopupMenu()?;
         let result = (|| {
+            let toggle = if active { s::PAUSE } else { s::ENABLE };
+            AppendMenuW(handle, MF_STRING, 9, &HSTRING::from(toggle))?;
+            AppendMenuW(handle, MF_SEPARATOR, 0, None)?;
             for (index, label) in s::MENU.iter().enumerate() {
+                if index == 0 && hide {
+                    AppendMenuW(handle, MF_STRING, 10, &HSTRING::from(s::HIDE))?;
+                    continue;
+                }
                 if index == 3 && !multiple {
                     continue;
                 }
@@ -144,12 +152,12 @@ pub fn alert(owner: Option<HWND>, text: &str) {
     }
 }
 
-pub fn confirm(hwnd: HWND) -> bool {
+pub fn confirm(hwnd: HWND, text: &str) -> bool {
     // SAFETY: synchronous dialog; cancel/no is the default.
     unsafe {
         MessageBoxW(
             Some(hwnd),
-            &HSTRING::from(s::CONFIRM),
+            &HSTRING::from(text),
             w!("NullShell"),
             MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
         ) == IDYES

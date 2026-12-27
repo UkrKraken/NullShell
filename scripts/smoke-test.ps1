@@ -13,7 +13,7 @@ if (Get-Process -Name nullshell -ErrorAction SilentlyContinue) {
 # Never send keys to the foreground window or terminate a process by name.
 $exe = (Resolve-Path -LiteralPath $Executable).Path
 if ([IO.Path]::GetFileName($exe) -ne 'nullshell.exe') { throw 'Expected nullshell.exe.' }
-$app = Start-Process -FilePath $exe -PassThru
+$app = Start-Process -FilePath $exe -ArgumentList "--preview" -PassThru
 try {
     $deadline = [DateTime]::UtcNow.AddSeconds(15)
     do {

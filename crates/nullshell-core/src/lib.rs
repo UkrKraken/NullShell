@@ -261,3 +261,67 @@ impl Workspace {
         out
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Direction {
+    Left,
+    Down,
+    Up,
+    Right,
+}
+
+/// Prefer a shared edge over a diagonal, then the nearest edge and centre.
+pub fn neighbor(tiles: &[Tile], from: WindowId, direction: Direction) -> Option<WindowId> {
+    let src = tiles.iter().find(|t| t.id == from)?.rect;
+    let axes = |r: Rect| match direction {
+        Direction::Left | Direction::Right => (r.left, r.right, r.top, r.bottom),
+        Direction::Up | Direction::Down => (r.top, r.bottom, r.left, r.right),
+    };
+    let (start, end, lo, hi) = axes(src);
+    tiles
+        .iter()
+        .filter(|t| t.id != from)
+        .filter_map(|t| {
+            let (a, b, c, d) = axes(t.rect);
+            let gap = match direction {
+                Direction::Left | Direction::Up if b <= start => b.abs_diff(start),
+                Direction::Right | Direction::Down if a >= end => a.abs_diff(end),
+                _ => return None,
+            };
+            let overlap = lo.max(c) < hi.min(d);
+            let offset = (i64::from(lo) + i64::from(hi)).abs_diff(i64::from(c) + i64::from(d));
+            Some((!overlap, gap, offset, t.id))
+        })
+        .min()
+        .map(|key| key.3)
+}
+
+impl Node {
+    fn grow(&mut self, id: WindowId, delta: f64) -> bool {
+        let Self::Split {
+            first,
+            second,
+            ratio,
+            ..
+        } = self
+        else {
+            return false;
+        };
+        let change = if matches!(**first,Self::Leaf(key,_) if key==id) {
+            delta
+        } else if matches!(**second,Self::Leaf(key,_) if key==id) {
+            -delta
+        } else {
+            return first.grow(id, delta) || second.grow(id, delta);
+        };
+        *ratio = Ratio((ratio.get() + change).clamp(0.15, 0.85));
+        true
+    }
+}
+
+impl Workspace {
+    /// Positive delta increases the selected child's share on either side.
+    pub fn grow(&mut self, id: WindowId, delta: f64) -> bool {
+        delta.is_finite() && self.root.as_mut().is_some_and(|r| r.grow(id, delta))
+    }
+}
