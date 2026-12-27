@@ -38,6 +38,8 @@ public static class Fixture {
     [DllImport("user32.dll")]
     public static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
     [DllImport("dwmapi.dll")]
+    public static extern int DwmFlush();
+    [DllImport("dwmapi.dll")]
     static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out Rect rect, int size);
     [DllImport("user32.dll",EntryPoint="GetWindowLongW")]
     static extern int GetWindowLong(IntPtr hwnd,int index);
@@ -165,6 +167,19 @@ function Invoke-Drag($Form,[int]$X,[int]$Y,[int]$TX,[int]$TY,[switch]$Right,[swi
 }
 
 function Save-Fixtures($Windows, $Name = 'tiling') {
+    # Form.Bounds can lead the composed pixels by one or more frames.
+    # Invalidate the full client after the job has finished resizing all forms.
+    Pump 180
+    foreach ($f in $Windows) { $f.Refresh() }
+    Pump 100
+    $null = [Fixture]::DwmFlush()
+    Pump 70
+    $frames = @($Windows | ForEach-Object { [Fixture]::Frame($_.Handle) })
+    if ($Name -eq 'master' -and ($frames[0].Width -lt $area.Width*0.56 -or
+        [Math]::Abs($frames[1].Left-$frames[0].Right-8) -gt 2)) { throw 'Stale master frame' }
+    if ($Name -eq 'frameless' -and ($frames[0].Left -ne 8 -or
+        [Math]::Abs($frames[1].Left-$frames[0].Right-8) -gt 2 -or
+        [Math]::Abs($frames[2].Top-$frames[1].Bottom-8) -gt 2)) { throw 'Unexpected unframed window positions' }
     # Print each test HWND at its measured screen coordinates. Leave other
     # pixels black. No desktop or unrelated window is ever captured.
     $image = [Drawing.Bitmap]::new($area.Width,$area.Height,[Drawing.Imaging.PixelFormat]::Format24bppRgb)
@@ -296,11 +311,20 @@ try {
     [Fixture]::Command($app.Id,$true,135)
     Wait-For 'restore after double click' { $c.Bounds.Equals($original) }
     Select-Fixture $c
-    [Fixture]::Command($app.Id,$true,143)
-    Wait-For 'standard caption off' { ([Fixture]::Style($c.Handle) -band 0xC40000) -eq 0 }
-    Pump 140
-    [Fixture]::Command($app.Id,$true,143)
-    Wait-For 'standard caption restored' { ([Fixture]::Style($c.Handle) -band 0xC40000) -eq 0xC40000 -and $c.Bounds.Equals($original) }
+    foreach ($form in @($a,$b,$c)) {
+        Select-Fixture $form
+        [Fixture]::Command($app.Id,$true,143)
+        Wait-For 'standard caption off' { ([Fixture]::Style($form.Handle) -band 0xC40000) -eq 0 }
+        Pump 120
+    }
+    Save-Fixtures @($a,$b,$c) 'frameless'
+    foreach ($form in @($a,$b,$c)) {
+        Select-Fixture $form
+        [Fixture]::Command($app.Id,$true,143)
+        Wait-For 'standard caption restored' { ([Fixture]::Style($form.Handle) -band 0xC40000) -eq 0xC40000 }
+        Pump 120
+    }
+    Wait-For 'restored geometry' { $c.Bounds.Equals($original) -and $a.Bounds.Equals($leftBefore) }
     Select-Fixture $c
     $oldHeight = $c.Height
     [Fixture]::Command($app.Id,$true,114)

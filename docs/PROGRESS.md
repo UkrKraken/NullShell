@@ -40,3 +40,15 @@ AGENTS.md отсутствует. Созданы Cargo workspace из двух �
 | Документация | README.md, docs/{PROJECT,PROGRESS,TASKS,CHANGELOG,TEST_REPORT,PERFORMANCE,RECOVERY}.md, docs/previews/tiling-windows.png |
 
 Прошли 18 тестов Rust и [проверка на Windows Server 2025](https://github.com/UkrKraken/NullShell/actions/runs/52107084525). Сценарий проверил координаты трёх отдельных окон. Четвёртое контрольное окно сохранило исходные размеры и позицию. [Снимок](previews/tiling-windows.png) получен из опубликованной [сборки](https://github.com/UkrKraken/NullShell/releases/tag/preview-5-1). Проверка Windows 10 и замеры ресурсов остаются открытыми. Следующая часть — верхняя панель NullBar.
+
+## Этап 2.1 — интерактивное управление
+
+| Область | Добавленные и изменённые файлы |
+| --- | --- |
+| Дерево | crates/nullshell-core/src/{lib,edit}.rs |
+| Поведение и настройки | config/default.toml, crates/nullshell-app/src/{bindings,config,layout,lib,strings}.rs |
+| Приложение Windows | crates/nullshell-app/src/platform/windows/{hint,keys,mod,mouse,native,shell,snapshot,tiler}.rs |
+| Автоматизация | scripts/test-tiling.ps1, .github/workflows/windows-preview.yml |
+| Документация | README.md, docs/{PROJECT,PROGRESS,TASKS,CHANGELOG,TEST_REPORT,PERFORMANCE,RECOVERY}.md |
+
+Локально проверены немедленное изменение оси, движение отдельных границ, профили, шесть режимов раскладки, отмена и предсказание позиции при переносе. Инструкция по запуску и полный список сочетаний доступны в [README](../README.md). Обычная работа начинается в трее с выключенным тайлингом. Выбор оформления других приложений остаётся экспериментальным. NullBar в эту итерацию не входит.

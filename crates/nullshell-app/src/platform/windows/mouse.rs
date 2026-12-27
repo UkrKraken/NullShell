@@ -204,6 +204,12 @@ impl State {
     fn process(&mut self, msg: u32, info: &MSLLHOOKSTRUCT) -> bool {
         let p = info.pt;
         if let Some(up) = self.up {
+            // An actual drag must not turn a second quick drag into a double click.
+            if let Some((_, _, origin)) = self.last
+                && (p.x.abs_diff(origin.x) >= 3 || p.y.abs_diff(origin.y) >= 3)
+            {
+                self.last = None;
+            }
             if msg == up {
                 self.up = None;
                 self.post(Input::Release(p));
