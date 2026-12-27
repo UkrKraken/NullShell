@@ -2,9 +2,11 @@
 
 Нативный BSP-тайлер для Windows x64. **Начинает работу в трее, тайлинг выключен.** После явного включения меняет положение и размеры подходящих окон, не заменяя Explorer. Это тестовая версия. Windows 10 22H2 остаётся целевой системой, автоматические проверки выполняются на Windows Server 2025.
 
-[Тёмная тема](docs/previews/windows-dark.png) · [Светлая тема](docs/previews/windows-light.png) · [Настройки](config/default.toml) · [Восстановление](docs/RECOVERY.md)
+[Скачать проверенную сборку preview-5-1](https://github.com/UkrKraken/NullShell/releases/download/preview-5-1/NullShell-windows-x64.zip) · [Проверки](docs/TEST_REPORT.md) · [Настройки](config/default.toml) · [Восстановление](docs/RECOVERY.md)
 
-![Окно NullShell в режиме F6 на Windows Server 2025](docs/previews/windows-dark.png)
+![Три тестовых окна на Windows Server 2025, одно слева и два справа](docs/previews/tiling-windows.png)
+
+NullShell расположил три отдельных окна на Windows Server 2025. Сценарий собрал PNG из снимков этих окон по их фактическим координатам. Рабочий стол, трей и отдельная рамка фокуса в кадр не вошли. Числа внутри окон выводит тестовая программа.
 
 ## Запуск без установки
 
@@ -58,6 +60,8 @@ cargo build --locked --release --target x86_64-pc-windows-msvc
 При первом запуске создаётся `%LOCALAPPDATA%\NullShell\config.toml`. Меню открывает папку настроек и позволяет перечитать файл. Сброс требует подтверждения. Чтобы остановить приложение, закройте его окно или выберите «Выход» в меню трея. При штатном выходе NullShell пытается вернуть исходное расположение управляемых окон.
 
 ## Управление в окне предпросмотра
+
+[Тёмная тема предпросмотра](docs/previews/windows-dark.png) · [Светлая тема предпросмотра](docs/previews/windows-light.png)
 
 | Действие | Управление |
 | --- | --- |
