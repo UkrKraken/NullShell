@@ -2,9 +2,13 @@
 
 Нативный BSP-тайлер для Windows x64. **Начинает работу в трее, тайлинг выключен.** После явного включения меняет положение и размеры подходящих окон, не заменяя Explorer. Это тестовая версия. Windows 10 22H2 остаётся целевой системой, автоматические проверки выполняются на Windows Server 2025.
 
-[Сборки Windows x64](https://github.com/UkrKraken/NullShell/releases) · [Проверки](docs/TEST_REPORT.md) · [Настройки](config/default.toml) · [Восстановление](docs/RECOVERY.md)
+[Скачать preview-8-1 для Windows x64](https://github.com/UkrKraken/NullShell/releases/download/preview-8-1/NullShell-windows-x64.zip) · [Проверки](docs/TEST_REPORT.md) · [Настройки](config/default.toml) · [Восстановление](docs/RECOVERY.md)
 
-![Три тестовых окна на Windows Server 2025, одно слева и два справа](docs/previews/tiling-windows.png)
+| BSP без стандартных заголовков | Master + Stack |
+| --- | --- |
+| ![BSP, экспериментальный режим без рамок](docs/previews/preview-8-1/frameless.png) | ![Master и две плитки справа](docs/previews/preview-8-1/master.png) |
+
+[Обычный BSP](docs/previews/preview-8-1/tiling.png) · [Сетка](docs/previews/preview-8-1/grid.png) · [Управление](#управление-настоящими-окнами)
 
 NullShell расположил три отдельных окна на Windows Server 2025. Сценарий собрал PNG из снимков этих окон по их фактическим координатам. Рабочий стол, трей и отдельная рамка фокуса в кадр не вошли. Числа внутри окон выводит тестовая программа.
 

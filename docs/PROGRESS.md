@@ -52,3 +52,5 @@ AGENTS.md отсутствует. Созданы Cargo workspace из двух �
 | Документация | README.md, docs/{PROJECT,PROGRESS,TASKS,CHANGELOG,TEST_REPORT,PERFORMANCE,RECOVERY}.md |
 
 Локально проверены немедленное изменение оси, движение отдельных границ, профили, шесть режимов раскладки, отмена и предсказание позиции при переносе. Инструкция по запуску и полный список сочетаний доступны в [README](../README.md). Обычная работа начинается в трее с выключенным тайлингом. Выбор оформления других приложений остаётся экспериментальным. NullBar в эту итерацию не входит.
+
+[Сборка preview-8-1](https://github.com/UkrKraken/NullShell/releases/tag/preview-8-1) прошла проверку Windows Server 2025 в [GitHub Actions](https://github.com/UkrKraken/NullShell/actions/runs/52111465659). Включены тесты синтетического ввода V/B и жестов мыши. Снимки из релиза сохранены в docs/previews/preview-8-1/{tiling,grid,master,frameless}.png. Подробности и оставшиеся проверки на Windows 10 собраны в [отчёте](TEST_REPORT.md).
