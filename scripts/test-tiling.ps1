@@ -37,6 +37,13 @@ public static class Fixture {
     public static extern bool PrintWindow(IntPtr hwnd, IntPtr dc, uint flags);
     [DllImport("dwmapi.dll")]
     static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out Rect rect, int size);
+    [DllImport("user32.dll",EntryPoint="GetWindowLongW")]
+    static extern int GetWindowLong(IntPtr hwnd,int index);
+    public static int Style(IntPtr hwnd) => GetWindowLong(hwnd,-16);
+    [DllImport("user32.dll",EntryPoint="keybd_event")]
+    public static extern void Key(byte vk,byte scan,uint flags,ulong extra);
+    [DllImport("user32.dll",EntryPoint="mouse_event")]
+    public static extern void Button(uint flags,int x,int y,int data,ulong extra);
     public static Rect Frame(IntPtr hwnd) {
         Marshal.ThrowExceptionForHR(DwmGetWindowAttribute(hwnd,9,out Rect r,16));
         return r;
@@ -95,7 +102,48 @@ function Select-Fixture($Form) {
     Wait-For 'fixture focus' { [Fixture]::GetForegroundWindow() -eq $Form.Handle }
 }
 
-function Save-Fixtures($Windows) {
+function Pump([int]$Milliseconds) {
+    $until = [DateTime]::UtcNow.AddMilliseconds($Milliseconds)
+    do { [Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 5 } while ([DateTime]::UtcNow -lt $until)
+}
+
+function Invoke-Chord($Form, [byte]$Key) {
+    Select-Fixture $Form
+    try {
+        [Fixture]::Key(0x11,0,0,0)
+        [Fixture]::Key(0x12,0,0,0)
+        [Fixture]::Key($Key,0,0,0)
+    } finally {
+        [Fixture]::Key($Key,0,2,0)
+        [Fixture]::Key(0x12,0,2,0)
+        [Fixture]::Key(0x11,0,2,0)
+    }
+}
+
+function Invoke-Drag($Form,[int]$X,[int]$Y,[int]$TX,[int]$TY,[switch]$Right,[switch]$Gap) {
+    Select-Fixture $Form
+    $down = if ($Right) { 8 } else { 2 }
+    $up = if ($Right) { 16 } else { 4 }
+    [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($X,$Y)
+    Pump 70
+    if ([Windows.Forms.Cursor]::Position -ne [Drawing.Point]::new($X,$Y) -or [Fixture]::GetForegroundWindow() -ne $Form.Handle) {
+        throw 'Runner input desktop unavailable'
+    }
+    try {
+        if (!$Gap) { [Fixture]::Key(0x12,0,0,0) }
+        Pump 60
+        [Fixture]::Button($down,0,0,0,0)
+        Pump 70
+        [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($TX,$TY)
+        Pump 100
+    } finally {
+        [Fixture]::Button($up,0,0,0,0)
+        if (!$Gap) { [Fixture]::Key(0x12,0,2,0) }
+    }
+    Pump 100
+}
+
+function Save-Fixtures($Windows, $Name = 'tiling') {
     # Print each test HWND at its measured screen coordinates. Leave other
     # pixels black. No desktop or unrelated window is ever captured.
     $image = [Drawing.Bitmap]::new($area.Width,$area.Height,[Drawing.Imaging.PixelFormat]::Format24bppRgb)
@@ -113,12 +161,14 @@ function Save-Fixtures($Windows) {
                 $canvas.DrawImageUnscaled($bmp, ($f.Left - $area.Left), ($f.Top - $area.Top))
             } finally { $g.Dispose(); $bmp.Dispose() }
         }
-        $image.Save((Join-Path $root 'dist\preview\tiling.png'),[Drawing.Imaging.ImageFormat]::Png)
+        $image.Save((Join-Path $root "dist\preview\$Name.png"),[Drawing.Imaging.ImageFormat]::Png)
     } finally { $canvas.Dispose(); $image.Dispose() }
 }
 
 $app = $null
 try {
+    $defaults = Get-Content (Join-Path $root 'config/default.toml') -Raw
+    $defaults.Replace('decorations_toggle = false','decorations_toggle = true') | Set-Content (Join-Path $profileDir 'config.toml') -Encoding utf8NoBOM
     $untagged = New-Fixture 4 $false
     $a = New-Fixture 1
     $app = Start-Process -FilePath $exe -ArgumentList "--test-windows $PID" -PassThru
@@ -130,7 +180,7 @@ try {
         [Math]::Abs($right.Left-$left.Right-8) -le 2 -and [Math]::Abs($left.Width-$right.Width) -le 2
     }
     Select-Fixture $b
-    # Target only this instance's registered WM_HOTKEY handlers. No global keystrokes.
+    # Directly invoke the registered preselection command.
     [Fixture]::Command($app.Id,$true,113) # next horizontal divider
     $c = New-Fixture 3
     Wait-For 'horizontal split, two gaps and work area' {
@@ -144,6 +194,71 @@ try {
     Select-Fixture $c
     Wait-For 'focus frame' { [Fixture]::Owned('NullShell.FocusFrame',$app.Id) -ne [IntPtr]::Zero }
     Save-Fixtures @($a,$b,$c)
+    # Exercise real Windows input only in the isolated hosted runner with
+    # a tagged foreground form. Always release the synthetic modifier/buttons.
+    $original = $c.Bounds
+    $leftBefore = $a.Bounds
+    Invoke-Chord $c 0x56
+    Wait-For 'Ctrl+Alt+V changes existing divider' { $c.Top -eq $b.Top -and $c.Left -gt $b.Left }
+    Invoke-Chord $c 0x42
+    Wait-For 'Ctrl+Alt+B restores existing divider' { $c.Bounds.Equals($original) }
+    [Fixture]::Command($app.Id,$true,118)
+    Wait-For 'resize left ancestor' { $a.Width -lt $leftBefore.Width-25 -and $c.Left -lt $original.Left-25 }
+    [Fixture]::Command($app.Id,$true,130)
+    Wait-For 'undo left resize' { $c.Bounds.Equals($original) }
+    [Fixture]::Command($app.Id,$true,137)
+    Wait-For 'save layout' { Test-Path (Join-Path $profileDir 'layout-1.txt') }
+    [Fixture]::Command($app.Id,$true,132)
+    Wait-For 'master and stack' { $a.Width -gt $leftBefore.Width+60 -and $b.Left -eq $c.Left }
+    Save-Fixtures @($a,$b,$c) 'master'
+    [Fixture]::Command($app.Id,$true,133)
+    Wait-For 'grid' { $c.Width -gt $area.Width-30 -and $a.Top -eq $b.Top }
+    Save-Fixtures @($a,$b,$c) 'grid'
+    [Fixture]::Command($app.Id,$true,134)
+    Wait-For 'spiral' { $c.Bounds.Equals($original) }
+    [Fixture]::Command($app.Id,$true,128)
+    Wait-For 'mirror' { $c.Left -lt $a.Left }
+    [Fixture]::Command($app.Id,$true,127)
+    Wait-For 'rotate' { $a.Width -gt $area.Width-30 }
+    [Fixture]::Command($app.Id,$true,140)
+    Wait-For 'load layout' { $c.Bounds.Equals($original) -and $a.Bounds.Equals($leftBefore) }
+    [Fixture]::Command($app.Id,$true,136)
+    Wait-For 'floating desktop' { $c.Bounds.Equals($initial[3]) -and $a.Bounds.Equals($initial[1]) }
+    Select-Fixture $c
+    [Fixture]::Command($app.Id,$true,136)
+    Wait-For 'retile desktop' { $c.Bounds.Equals($original) }
+    [Fixture]::Command($app.Id,$true,135)
+    Wait-For 'monocle' { $c.Width -ge $area.Width -and $c.Height -ge $area.Height }
+    [Fixture]::Command($app.Id,$true,135)
+    Wait-For 'exit monocle' { $c.Bounds.Equals($original) }
+    Select-Fixture $c
+    $cx = [int]($c.Left + $c.Width * 0.5)
+    $cy = [int]($c.Top + $c.Height * 0.5)
+    $ax = [int]($a.Left + $a.Width * 0.5)
+    $ay = [int]($a.Top + $a.Height * 0.5)
+    Invoke-Drag $c $cx $cy $ax $ay
+    Wait-For 'Alt left mouse centre swap' { $c.Bounds.Equals($leftBefore) }
+    [Fixture]::Command($app.Id,$true,130)
+    Wait-For 'undo drag' { $c.Bounds.Equals($original) }
+    Invoke-Drag $c $cx $cy ($cx-48) $cy -Right
+    Wait-For 'Alt right mouse resize' { $c.Left -lt $original.Left-40 }
+    [Fixture]::Command($app.Id,$true,130)
+    Wait-For 'undo mouse resize' { $c.Bounds.Equals($original) }
+    $gapY = [Fixture]::Frame($c.Handle).Top - 4
+    Invoke-Drag $c $cx $gapY $cx ($gapY-44) -Gap
+    Wait-For 'shared gap resize' { $c.Top -lt $original.Top-40 }
+    [Fixture]::Command($app.Id,$true,130)
+    Wait-For 'undo gap resize' { $c.Bounds.Equals($original) }
+    Invoke-Drag $c $cx $cy $ax ($a.Top+60)
+    Wait-For 'drop above left window' { $c.Top -lt $a.Top -and $c.Left -eq $a.Left }
+    [Fixture]::Command($app.Id,$true,130)
+    Wait-For 'undo edge drop' { $c.Bounds.Equals($original) }
+    [Fixture]::Command($app.Id,$true,143)
+    Wait-For 'standard caption off' { ([Fixture]::Style($c.Handle) -band 0xC40000) -eq 0 }
+    Pump 140
+    [Fixture]::Command($app.Id,$true,143)
+    Wait-For 'standard caption restored' { ([Fixture]::Style($c.Handle) -band 0xC40000) -eq 0xC40000 -and $c.Bounds.Equals($original) }
+    Select-Fixture $c
     $oldHeight = $c.Height
     [Fixture]::Command($app.Id,$true,114)
     Wait-For 'grow' { $c.Height -gt $oldHeight+5 }

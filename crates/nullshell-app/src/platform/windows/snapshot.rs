@@ -116,7 +116,8 @@ pub fn fullscreen(hwnd: HWND, screens: &[Monitor]) -> bool {
     unsafe {
         let mut r = RECT::default();
         let h = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
-        !IsIconic(hwnd).as_bool()
+        hwnd != GetShellWindow()
+            && !IsIconic(hwnd).as_bool()
             && !IsZoomed(hwnd).as_bool()
             && GetWindowRect(hwnd, &mut r).is_ok()
             && screens.iter().any(|m| m.handle == h && covers(r, m.bounds))
@@ -147,8 +148,8 @@ pub fn inspect(hwnd: HWND, screens: &[Monitor]) -> Result<Option<Observed>> {
         let style = WINDOW_STYLE(GetWindowLongW(hwnd, GWL_STYLE) as u32);
         let ex = WINDOW_EX_STYLE(GetWindowLongW(hwnd, GWL_EXSTYLE) as u32);
         if style.contains(WS_CHILD)
-            || !style.contains(WS_THICKFRAME)
-            || !style.contains(WS_CAPTION)
+            || ((!style.contains(WS_THICKFRAME) || !style.contains(WS_CAPTION))
+                && !super::native::stripped(hwnd))
             || style.contains(WS_DISABLED)
             || ex.0 & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST).0 != 0
             || GetWindowTextLengthW(hwnd) == 0

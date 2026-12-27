@@ -10,3 +10,18 @@ default_split = "automatic" # automatic | vertical (слева/справа) | h
 border_width = 1 # 0..5 DIP, 0 отключает рамку активного окна
 border_color = "#FFFFFF"
 exclude = [] # имена исполняемых файлов, например ["game.exe", "editor.exe"]
+
+[controls]
+mouse = true # Alt + левая/правая кнопка
+drag_gaps = true
+double_click = true # Alt + двойной клик
+focus_follows_mouse = false
+smart_gaps = false
+hints = true
+edge_step = 32 # DIP
+decorations_toggle = false # экспериментально, разрешить Ctrl+Alt+D
+
+[hotkeys]
+# Пример замены или отключения. Список команд в README.
+# vertical = "Ctrl+Alt+F6"
+# mirror = "off"

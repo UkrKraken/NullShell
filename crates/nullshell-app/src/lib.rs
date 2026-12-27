@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+pub mod bindings;
 pub mod config;
 pub mod layout;
 pub mod preview;

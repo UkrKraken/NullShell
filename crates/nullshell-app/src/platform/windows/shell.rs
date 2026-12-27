@@ -100,7 +100,14 @@ impl Drop for Icon {
     }
 }
 
-pub fn menu(hwnd: HWND, multiple: bool, keyboard: bool, active: bool, hide: bool) -> Result<()> {
+pub fn menu(
+    hwnd: HWND,
+    multiple: bool,
+    keyboard: bool,
+    active: bool,
+    config: &nullshell::config::Config,
+    hide: bool,
+) -> Result<()> {
     // SAFETY: owned popup stays alive throughout the nested menu loop and
     // is destroyed on all paths. No application borrow is held across it.
     unsafe {
@@ -109,6 +116,76 @@ pub fn menu(hwnd: HWND, multiple: bool, keyboard: bool, active: bool, hide: bool
             let toggle = if active { s::PAUSE } else { s::ENABLE };
             AppendMenuW(handle, MF_STRING, 9, &HSTRING::from(toggle))?;
             AppendMenuW(handle, MF_SEPARATOR, 0, None)?;
+            if active {
+                let groups: &[(&str, &[(usize, &str)])] = &[
+                    (
+                        "Режим раскладки",
+                        &[
+                            (131, "BSP"),
+                            (132, "Master + Stack"),
+                            (133, "Сетка"),
+                            (134, "Спираль"),
+                            (135, "Monocle"),
+                            (136, "Свободный"),
+                        ],
+                    ),
+                    (
+                        "Управление окнами",
+                        &[
+                            (116, "Слева и справа"),
+                            (117, "Сверху и снизу"),
+                            (112, "Следующее справа"),
+                            (113, "Следующее снизу"),
+                            (111, "Свободное окно"),
+                            (114, "Увеличить"),
+                            (115, "Уменьшить"),
+                            (126, "Выровнять"),
+                            (127, "Повернуть"),
+                            (128, "Отразить"),
+                            (129, "Закрепить / открепить"),
+                            (130, "Отменить"),
+                            (143, "Рамка и заголовок"),
+                        ],
+                    ),
+                    (
+                        "Профили",
+                        &[
+                            (137, "Сохранить 1"),
+                            (138, "Сохранить 2"),
+                            (139, "Сохранить 3"),
+                            (140, "Загрузить 1"),
+                            (141, "Загрузить 2"),
+                            (142, "Загрузить 3"),
+                        ],
+                    ),
+                ];
+                for &(title, items) in groups {
+                    let sub = CreatePopupMenu()?;
+                    if let Err(e) =
+                        AppendMenuW(handle, MF_POPUP, sub.0 as usize, &HSTRING::from(title))
+                    {
+                        let _ = DestroyMenu(sub);
+                        return Err(e);
+                    }
+                    for &(id, name) in items {
+                        if id == 143 && !config.controls.decorations_toggle {
+                            continue;
+                        }
+                        let key = config
+                            .bindings
+                            .iter()
+                            .find(|b| b.id as usize == id)
+                            .map_or("", |b| b.label.as_str());
+                        AppendMenuW(
+                            sub,
+                            MF_STRING,
+                            id + 99,
+                            &HSTRING::from(format!("{name}\t{key}")),
+                        )?;
+                    }
+                }
+                AppendMenuW(handle, MF_SEPARATOR, 0, None)?;
+            }
             for (index, label) in s::MENU.iter().enumerate() {
                 if index == 0 && hide {
                     AppendMenuW(handle, MF_STRING, 10, &HSTRING::from(s::HIDE))?;

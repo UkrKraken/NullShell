@@ -1,6 +1,8 @@
 mod border;
 mod events;
+mod hint;
 mod keys;
+mod mouse;
 mod native;
 mod render;
 mod shell;
@@ -172,6 +174,15 @@ impl App {
 
     fn command(&self, hwnd: HWND, id: usize) {
         match id {
+            200..=242 => {
+                if let Some((_, _, action)) = nullshell::bindings::COMMANDS.get(id - 200)
+                    && !matches!(action, keys::Action::Pause)
+                    && let Ok(mut slot) = self.tiler.try_borrow_mut()
+                    && let Some(session) = slot.as_mut()
+                {
+                    session.menu_action(*action);
+                }
+            }
             1 => {
                 // SAFETY: hwnd is our live preview; foreground policy is respected.
                 unsafe {
@@ -242,11 +253,13 @@ impl App {
 
     fn menu(&self, hwnd: HWND, keyboard: bool) {
         let multiple = self.model.borrow().displays.len() > 1;
+        let config = self.model.borrow().config.clone();
         if let Err(e) = shell::menu(
             hwnd,
             multiple,
             keyboard,
             self.active(),
+            &config,
             self.tray.get() && unsafe { IsWindowVisible(hwnd) }.as_bool(),
         ) {
             self.store.log("menu.failed", e.code().0);
@@ -317,6 +330,17 @@ impl App {
                     && let Some(session) = slot.as_mut()
                 {
                     session.drain();
+                }
+            }
+            mouse::READY | WM_TIMER => {
+                if let Ok(mut slot) = self.tiler.try_borrow_mut()
+                    && let Some(session) = slot.as_mut()
+                {
+                    if msg == mouse::READY {
+                        session.input();
+                    } else {
+                        session.timer(w.0);
+                    }
                 }
             }
             WM_HOTKEY => self.hotkey(hwnd, w.0 as i32),

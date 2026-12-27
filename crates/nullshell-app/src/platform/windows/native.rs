@@ -73,6 +73,7 @@ pub struct Window {
     pub floating: bool,
     pub blocked: bool,
     original: Option<WINDOWPLACEMENT>,
+    plain: bool,
     last_target: Option<Rect>,
 }
 
@@ -135,6 +136,7 @@ impl Window {
             floating: false,
             blocked: false,
             original: None,
+            plain: false,
             last_target: None,
         })
     }
@@ -170,7 +172,56 @@ impl Window {
         }
     }
 
+    pub fn toggle_chrome(&mut self) -> bool {
+        if !self.valid() {
+            return false;
+        }
+        let ok = chrome(self.hwnd, self.plain);
+        if ok {
+            self.plain = !self.plain;
+            self.last_target = None;
+        }
+        ok
+    }
+    pub fn reset_chrome(&mut self) {
+        if self.plain && self.valid() && chrome(self.hwnd, true) {
+            self.plain = false;
+            self.last_target = None;
+        }
+    }
+    pub fn free_position(&mut self, r: Rect) -> bool {
+        if !self.valid() {
+            return false;
+        }
+        // SAFETY: move only a responsive, visible window explicitly dragged
+        // by the user. Never raise it or change its show state.
+        unsafe {
+            if IsHungAppWindow(self.hwnd).as_bool()
+                || !IsWindowVisible(self.hwnd).as_bool()
+                || IsZoomed(self.hwnd).as_bool()
+                || IsIconic(self.hwnd).as_bool()
+            {
+                return false;
+            }
+            let ok = SetWindowPos(
+                self.hwnd,
+                None,
+                r.left,
+                r.top,
+                r.width() as i32,
+                r.height() as i32,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER,
+            )
+            .is_ok();
+            if ok {
+                self.original = None;
+                self.last_target = None;
+            }
+            ok
+        }
+    }
     pub fn restore(&mut self, screens: &[Monitor], store: &Store) {
+        self.reset_chrome();
         self.last_target = None;
         let Some(mut p) = self.original.take() else {
             return;
@@ -204,6 +255,7 @@ impl Window {
 }
 impl Drop for Window {
     fn drop(&mut self) {
+        self.reset_chrome();
         if self.valid() {
             // SAFETY: remove only our property, never close the foreign HWND.
             unsafe {
@@ -329,4 +381,54 @@ pub fn apply(
         win.observe(state, false);
     }
     changed
+}
+
+// The property belongs to the current HWND lifetime and survives a manager
+// crash. Only the two original standard frame bits are ever restored.
+const MASK: u32 = WS_CAPTION.0 | WS_THICKFRAME.0;
+pub fn stripped(hwnd: HWND) -> bool {
+    // SAFETY: property values are opaque integers, never pointers.
+    unsafe { GetPropW(hwnd, w!("NullShell.StandardFrame.v1")).0 as usize == MASK as usize }
+}
+pub fn chrome(hwnd: HWND, restore: bool) -> bool {
+    // SAFETY: caller checked HWND identity; no subclassing, only standard
+    // non-client bits. Never write to an elevated or unresponsive window.
+    unsafe {
+        let prop = w!("NullShell.StandardFrame.v1");
+        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+        if style == 0 || IsHungAppWindow(hwnd).as_bool() {
+            return false;
+        }
+        let next = if restore {
+            if !stripped(hwnd) {
+                return false;
+            }
+            style | MASK
+        } else {
+            if style & MASK != MASK
+                || !GetPropW(hwnd, prop).0.is_null()
+                || SetPropW(hwnd, prop, Some(HANDLE(MASK as usize as *mut _))).is_err()
+            {
+                return false;
+            }
+            style & !MASK
+        };
+        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED;
+        if SetWindowLongW(hwnd, GWL_STYLE, next as i32) == 0
+            || SetWindowPos(hwnd, None, 0, 0, 0, 0, flags).is_err()
+        {
+            if !restore {
+                SetWindowLongW(hwnd, GWL_STYLE, style as i32);
+                let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, flags);
+                if GetWindowLongW(hwnd, GWL_STYLE) as u32 & MASK == MASK {
+                    let _ = RemovePropW(hwnd, prop);
+                }
+            }
+            return false;
+        }
+        if restore {
+            let _ = RemovePropW(hwnd, prop);
+        }
+        true
+    }
 }

@@ -325,3 +325,5 @@ impl Workspace {
         delta.is_finite() && self.root.as_mut().is_some_and(|r| r.grow(id, delta))
     }
 }
+mod edit;
+pub use edit::Pattern;

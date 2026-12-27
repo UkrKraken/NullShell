@@ -31,6 +31,10 @@ struct Raw {
     schema_version: u32,
     theme: Theme,
     tiling: Tiling,
+    #[serde(default)]
+    controls: Controls,
+    #[serde(default)]
+    hotkeys: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Deserialize)]
@@ -48,8 +52,37 @@ struct Tiling {
     exclude: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Controls {
+    pub mouse: bool,
+    pub drag_gaps: bool,
+    pub focus_follows_mouse: bool,
+    pub smart_gaps: bool,
+    pub hints: bool,
+    pub edge_step: u32,
+    pub double_click: bool,
+    pub decorations_toggle: bool,
+}
+impl Default for Controls {
+    fn default() -> Self {
+        Self {
+            mouse: true,
+            drag_gaps: true,
+            focus_follows_mouse: false,
+            smart_gaps: false,
+            hints: true,
+            edge_step: 32,
+            double_click: true,
+            decorations_toggle: false,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
+    pub controls: Controls,
+    pub bindings: Vec<crate::bindings::Binding>,
     pub border_width: u32,
     pub border_color: u32,
     pub exclude: Vec<String>,
@@ -99,7 +132,12 @@ impl Config {
         {
             return Err(s::EXCLUDE_ERROR.into());
         }
+        if !(1..=256).contains(&raw.controls.edge_step) {
+            return Err("edge_step должен быть от 1 до 256 DIP".into());
+        }
         Ok(Self {
+            bindings: crate::bindings::bindings(raw.hotkeys)?,
+            controls: raw.controls,
             border_width,
             border_color,
             exclude: t.exclude.into_iter().map(|s| s.to_lowercase()).collect(),
@@ -172,6 +210,17 @@ pub struct Store {
 }
 
 impl Store {
+    pub fn save_profile(&self, slot: u8, shape: &str) -> io::Result<()> {
+        write_atomic(
+            &self.directory.join(format!("layout-{slot}.txt")),
+            shape.as_bytes(),
+            true,
+        )
+    }
+    pub fn profile(&self, slot: u8) -> Option<String> {
+        String::from_utf8(read(&self.directory.join(format!("layout-{slot}.txt"))).ok()?).ok()
+    }
+
     pub fn path(&self) -> PathBuf {
         self.directory.join("config.toml")
     }

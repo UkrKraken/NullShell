@@ -49,6 +49,8 @@ jobs:
             dist/preview/dark.png
             dist/preview/light.png
             dist/preview/tiling.png
+            dist/preview/master.png
+            dist/preview/grid.png
           if-no-files-found: error
           retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -82,7 +84,7 @@ jobs:
           set -euo pipefail
           sha256sum --check NullShell-windows-x64.zip.sha256
           tag="preview-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          gh release create "$tag" NullShell-windows-x64.zip NullShell-windows-x64.zip.sha256 captures/tiling.png \
+          gh release create "$tag" NullShell-windows-x64.zip NullShell-windows-x64.zip.sha256 captures/tiling.png captures/master.png captures/grid.png \
             --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease \
             --title "NullShell · Windows x64 · $tag" \
-            --notes "Скачайте NullShell-windows-x64.zip, распакуйте и запустите NullShell.exe. Rust и Visual Studio для запуска не нужны. Программа запускается в трее. Правый клик → Включить тайлинг. Пауза и возврат окон — Ctrl+Alt+Shift+P или меню трея. На снимке показаны три тестовых окна по их фактическим координатам. Проверено на Windows Server 2025, на Windows 10 ещё не проверено."
+            --notes "Скачайте NullShell-windows-x64.zip, распакуйте и запустите NullShell.exe. Rust и Visual Studio для запуска не нужны. Программа запускается в трее. Ctrl+Alt+V/B меняют разделение, Alt + левая кнопка перемещает плитки, Alt + правая меняет размеры. Правый клик → Включить тайлинг. Пауза и возврат окон — Ctrl+Alt+Shift+P или меню трея. На снимках показаны три тестовых окна по их фактическим координатам. Проверено на Windows Server 2025, на Windows 10 ещё не проверено."
