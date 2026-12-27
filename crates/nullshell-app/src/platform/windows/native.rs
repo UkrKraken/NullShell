@@ -1,5 +1,6 @@
 //! Borrowed top-level windows. No pointers into either process are stored in
 //! a window property: the value is only a non-zero per-session generation.
+use super::chrome;
 use super::snapshot::{self, Monitor, Observed};
 use nullshell::{config::Config, config::Store};
 use nullshell_core::{Rect, Size, WindowId};
@@ -176,15 +177,23 @@ impl Window {
         if !self.valid() {
             return false;
         }
-        let ok = chrome(self.hwnd, self.plain);
+        let Some(observed) = &self.state else {
+            return false;
+        };
+        let ok = if self.plain {
+            chrome::restore(self.hwnd)
+        } else {
+            chrome::hide(self.hwnd)
+        };
         if ok {
+            self.original.get_or_insert(observed.placement);
             self.plain = !self.plain;
             self.last_target = None;
         }
         ok
     }
     pub fn reset_chrome(&mut self) {
-        if self.plain && self.valid() && chrome(self.hwnd, true) {
+        if self.plain && self.valid() && chrome::restore(self.hwnd) {
             self.plain = false;
             self.last_target = None;
         }
@@ -310,6 +319,7 @@ pub fn apply(
         }
         // Never fight an application that enforces its own dimensions.
         if win.last_target == Some(*target) {
+            win.reset_chrome();
             win.observe(Some(now), true);
             store.log("tile.external_change", 0);
             changed = true;
@@ -353,7 +363,14 @@ pub fn apply(
                     r.top,
                     r.right.saturating_sub(r.left).max(1),
                     r.bottom.saturating_sub(r.top).max(1),
-                    SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER,
+                    SWP_NOACTIVATE
+                        | SWP_NOZORDER
+                        | SWP_NOOWNERZORDER
+                        | if win.plain {
+                            SWP_NOCOPYBITS
+                        } else {
+                            SET_WINDOW_POS_FLAGS(0)
+                        },
                 )?;
             }
             EndDeferWindowPos(batch)
@@ -366,6 +383,9 @@ pub fn apply(
         let win = &mut windows[idx];
         if !win.valid() {
             continue;
+        }
+        if win.plain {
+            chrome::repaint(win.hwnd);
         }
         let state = snapshot::inspect_target(win.hwnd, screens, Some(target))
             .ok()
@@ -383,54 +403,4 @@ pub fn apply(
         win.observe(state, false);
     }
     changed
-}
-
-// The property belongs to the current HWND lifetime and survives a manager
-// crash. Only the two original standard frame bits are ever restored.
-const MASK: u32 = WS_CAPTION.0 | WS_THICKFRAME.0;
-pub fn stripped(hwnd: HWND) -> bool {
-    // SAFETY: property values are opaque integers, never pointers.
-    unsafe { GetPropW(hwnd, w!("NullShell.StandardFrame.v1")).0 as usize == MASK as usize }
-}
-pub fn chrome(hwnd: HWND, restore: bool) -> bool {
-    // SAFETY: caller checked HWND identity; no subclassing, only standard
-    // non-client bits. Never write to an elevated or unresponsive window.
-    unsafe {
-        let prop = w!("NullShell.StandardFrame.v1");
-        let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
-        if style == 0 || IsHungAppWindow(hwnd).as_bool() {
-            return false;
-        }
-        let next = if restore {
-            if !stripped(hwnd) {
-                return false;
-            }
-            style | MASK
-        } else {
-            if style & MASK != MASK
-                || !GetPropW(hwnd, prop).0.is_null()
-                || SetPropW(hwnd, prop, Some(HANDLE(MASK as usize as *mut _))).is_err()
-            {
-                return false;
-            }
-            style & !MASK
-        };
-        let flags = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER | SWP_FRAMECHANGED;
-        if SetWindowLongW(hwnd, GWL_STYLE, next as i32) == 0
-            || SetWindowPos(hwnd, None, 0, 0, 0, 0, flags).is_err()
-        {
-            if !restore {
-                SetWindowLongW(hwnd, GWL_STYLE, style as i32);
-                let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, flags);
-                if GetWindowLongW(hwnd, GWL_STYLE) as u32 & MASK == MASK {
-                    let _ = RemovePropW(hwnd, prop);
-                }
-            }
-            return false;
-        }
-        if restore {
-            let _ = RemovePropW(hwnd, prop);
-        }
-        true
-    }
 }

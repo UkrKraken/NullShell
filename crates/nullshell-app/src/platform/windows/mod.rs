@@ -1,4 +1,5 @@
 mod border;
+mod chrome;
 mod events;
 mod hint;
 mod keys;

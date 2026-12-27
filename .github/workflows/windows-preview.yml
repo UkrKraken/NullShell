@@ -39,7 +39,7 @@ jobs:
         timeout-minutes: 3
         run: ./scripts/capture-preview.ps1
       - name: Test native tiling and restoration on disposable windows
-        timeout-minutes: 1
+        timeout-minutes: 2
         run: ./scripts/test-tiling.ps1
       - name: Report last fixture checks
         if: always()

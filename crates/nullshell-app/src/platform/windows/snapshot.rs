@@ -111,11 +111,24 @@ unsafe extern "system" fn window(hwnd: HWND, param: LPARAM) -> BOOL {
     BOOL(1)
 }
 
+// DWM can report the entire non-client area even with a window region.
+// Use the same visible edge for tiling, focus borders and hit testing.
+fn visible(hwnd: HWND, mut frame: RECT, outer: RECT) -> RECT {
+    if let Some(cut) = super::chrome::clipped_top(hwnd) {
+        frame.top = outer.top.saturating_add(cut);
+    }
+    frame
+}
+
 pub fn fullscreen(hwnd: HWND, screens: &[Monitor], managed: Option<Rect>) -> bool {
     // SAFETY: queries only, and never dereference the window handle.
     unsafe {
         let mut r = RECT::default();
         let h = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
+        let mut outer = RECT::default();
+        if GetWindowRect(hwnd, &mut outer).is_err() {
+            return false;
+        }
         // Without a taskbar, a Monocle target can exactly fill rcMonitor.
         // Only exempt our own verified target with matching window identity.
         if let Some(expected) = managed
@@ -126,15 +139,16 @@ pub fn fullscreen(hwnd: HWND, screens: &[Monitor], managed: Option<Rect>) -> boo
                 size_of::<RECT>() as u32,
             )
             .is_ok()
-            && super::native::near(r, expected)
+            && super::native::near(visible(hwnd, r, outer), expected)
         {
             return false;
         }
         hwnd != GetShellWindow()
             && !IsIconic(hwnd).as_bool()
             && !IsZoomed(hwnd).as_bool()
-            && GetWindowRect(hwnd, &mut r).is_ok()
-            && screens.iter().any(|m| m.handle == h && covers(r, m.bounds))
+            && screens
+                .iter()
+                .any(|m| m.handle == h && covers(outer, m.bounds))
     }
 }
 
@@ -171,7 +185,7 @@ pub fn inspect_target(
         let ex = WINDOW_EX_STYLE(GetWindowLongW(hwnd, GWL_EXSTYLE) as u32);
         if style.contains(WS_CHILD)
             || ((!style.contains(WS_THICKFRAME) || !style.contains(WS_CAPTION))
-                && !super::native::stripped(hwnd))
+                && !super::chrome::stripped(hwnd))
             || style.contains(WS_DISABLED)
             || ex.0 & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST).0 != 0
             || GetWindowTextLengthW(hwnd) == 0
@@ -224,6 +238,9 @@ pub fn inspect_target(
             std::ptr::from_mut(&mut r).cast(),
             size_of::<RECT>() as u32,
         )?;
+        let mut outer = RECT::default();
+        GetWindowRect(hwnd, &mut outer)?;
+        let r = visible(hwnd, r, outer);
         let b = screens[screen].bounds;
         if r.right <= r.left
             || r.bottom <= r.top
@@ -236,8 +253,6 @@ pub fn inspect_target(
             && GetWindowThreadProcessId(hwnd, Some(&mut now)) == tid
             && pid == now
         {
-            let mut outer = RECT::default();
-            GetWindowRect(hwnd, &mut outer)?;
             return Ok(Some(Observed {
                 pid,
                 tid,

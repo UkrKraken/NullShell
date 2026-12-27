@@ -48,6 +48,61 @@ public static class Fixture {
     public static extern void Key(byte vk,byte scan,uint flags,ulong extra);
     [DllImport("user32.dll",EntryPoint="mouse_event")]
     public static extern void Button(uint flags,int x,int y,int data,ulong extra);
+    // Test the branch for classic ribbon windows in a disposable process.
+    // This is a Win32 fixture with matching class names, not Explorer.
+    [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+    struct WC {
+        public uint style;
+        public IntPtr proc;
+        public int classBytes,windowBytes;
+        public IntPtr instance,icon,cursor,brush,menu;
+        public string name;
+    }
+    [DllImport("kernel32.dll",CharSet=CharSet.Unicode)]
+    static extern IntPtr GetModuleHandle(string name);
+    [DllImport("kernel32.dll",ExactSpelling=true)]
+    static extern IntPtr GetProcAddress(IntPtr h,string name);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+    static extern ushort RegisterClass(ref WC wc);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
+    static extern IntPtr CreateWindowEx(uint ex,string cls,string title,uint style,int x,int y,int width,int height,
+        IntPtr parent,IntPtr menu,IntPtr instance,IntPtr param);
+    [DllImport("user32.dll")]
+    public static extern bool DestroyWindow(IntPtr h);
+    [DllImport("user32.dll")]
+    public static extern bool GetWindowRect(IntPtr h,out Rect r);
+    [DllImport("user32.dll")]
+    public static extern int GetWindowRgnBox(IntPtr h,out Rect r);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+    public static extern IntPtr GetProp(IntPtr h,string name);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)]
+    public static extern IntPtr RemoveProp(IntPtr h,string name);
+    public static Rect Outer(IntPtr h) {
+        if (!GetWindowRect(h,out Rect r)) throw new InvalidOperationException("Missing test window");
+        return r;
+    }
+    public static int Cut(IntPtr h) {
+        return GetWindowRgnBox(h,out Rect r)==2 ? r.Top : 0;
+    }
+    public static int Owner(IntPtr h) {
+        GetWindowThreadProcessId(h,out uint id);
+        return (int)id;
+    }
+    public static IntPtr Example(string cls,IntPtr parent) {
+        var wc=new WC {name=cls,instance=GetModuleHandle(null),brush=(IntPtr)6,
+            proc=GetProcAddress(GetModuleHandle("user32.dll"),"DefWindowProcW")};
+        if(wc.proc==IntPtr.Zero || RegisterClass(ref wc)==0)
+            throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        bool top = parent == IntPtr.Zero;
+        var h=CreateWindowEx(0,cls,"NullShell test",top?0x10CF0000u:0x50000000u,
+            top?90:0,top?70:0,450,top?320:48,parent,IntPtr.Zero,wc.instance,IntPtr.Zero);
+        if(h==IntPtr.Zero) throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error());
+        return h;
+    }
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")]
+    public static extern bool ShowWindowAsync(IntPtr hwnd,int cmd);
     public static Rect Frame(IntPtr hwnd) {
         Marshal.ThrowExceptionForHR(DwmGetWindowAttribute(hwnd,9,out Rect r,16));
         return r;
@@ -201,6 +256,131 @@ function Save-Fixtures($Windows, $Name = 'tiling') {
     } finally { $canvas.Dispose(); $image.Dispose() }
 }
 
+function Test-Ribbon {
+    $h = [Fixture]::Example('CabinetWClass',[IntPtr]::Zero)
+    $controller = $null
+    try {
+        if (![Fixture]::SetProp($h,'NullShell.TestFixture',[IntPtr]1)) { throw 'Cannot tag ribbon fixture' }
+        $originalRect = [Fixture]::Outer($h)
+        $controller = Start-Process -FilePath $exe -ArgumentList "--test-windows $PID" -PassThru
+        Wait-For 'tile native test frame' { [Fixture]::Frame($h).Width -ge $area.Width-20 }
+        $null = [Fixture]::SetForegroundWindow($h)
+        Wait-For 'focus native test frame' { [Fixture]::GetForegroundWindow() -eq $h }
+        $style = [Fixture]::Style($h)
+        [Fixture]::Command($controller.Id,$true,143)
+        Pump 180
+        if ([Fixture]::Style($h) -ne $style -or [Fixture]::Cut($h) -ne 0) { throw 'A frame without a ribbon changed' }
+        $null = [Fixture]::Example('UIRibbonCommandBarDock',$h)
+        [Fixture]::Command($controller.Id,$true,143)
+        Wait-For 'separate ribbon title with original styles' {
+            [Fixture]::Cut($h) -gt 0 -and [Fixture]::Style($h) -eq $style -and
+            [Math]::Abs([Fixture]::Outer($h).Top + [Fixture]::Cut($h) - $area.Top - 8) -le 2
+        }
+        $cut = [Fixture]::Cut($h)
+        $other = New-Fixture 5
+        Wait-For 'ribbon resizes' { [Fixture]::Outer($h).Width -lt $area.Width*0.65 }
+        $null = [Fixture]::SetForegroundWindow($h)
+        Wait-For 'focus before swap' { [Fixture]::GetForegroundWindow() -eq $h }
+        [Fixture]::Command($controller.Id,$true,110)
+        Wait-For 'move clipped window across divider' {
+            [Fixture]::Outer($h).Left -gt $area.Width*0.4 -and [Fixture]::Cut($h) -eq $cut
+        }
+        [Fixture]::Command($controller.Id,$true,117)
+        Wait-For 'clipped window follows horizontal split' {
+            [Math]::Abs([Fixture]::Outer($h).Top + $cut - [Fixture]::Frame($other.Handle).Bottom - 8) -le 2
+        }
+        [Fixture]::Command($controller.Id,$true,143)
+        Wait-For 'toggle restores unclipped caption' { [Fixture]::Cut($h) -eq 0 -and [Fixture]::Style($h) -eq $style }
+        [Fixture]::Command($controller.Id,$true,143)
+        Wait-For 'second ribbon toggle' { [Fixture]::Cut($h) -eq $cut }
+        [Fixture]::Command($controller.Id,$true,102)
+        Wait-For 'pause restores region and position' {
+            [Fixture]::Cut($h) -eq 0 -and [Fixture]::Outer($h).Equals($originalRect) -and
+            [Fixture]::GetProp($h,'NullShell.RibbonClip.v1') -eq [IntPtr]::Zero
+        }
+        Write-Host "::notice::PASS simulated ribbon, title offset $cut px, swap, resize and restore"
+    } finally {
+        if ($controller) {
+            if (!$controller.HasExited) {
+                [Fixture]::Command($controller.Id,$false,8)
+                Wait-For 'ribbon controller exit' { $controller.HasExited }
+            }
+            $controller.Dispose()
+        }
+        $null = [Fixture]::DestroyWindow($h)
+    }
+}
+
+# Probe only the newly opened, empty test folder. Never capture Explorer,
+# enumerate files, close a pre-existing folder, or stop an Explorer process.
+function Test-HostedExplorer {
+    if ([Fixture]::GetShellWindow() -eq [IntPtr]::Zero) {
+        Write-Host '::notice::SKIP Explorer, no interactive shell on this runner'
+        return
+    }
+    $path = (New-Item -ItemType Directory -Path (Join-Path $root ('dist/Empty-' + [guid]::NewGuid()))).FullName
+    $folder = $null
+    $controller = $null
+    $tagged = $false
+    try {
+        $shell = New-Object -ComObject Shell.Application
+        $old = @($shell.Windows() | ForEach-Object { $_.HWND })
+        $shell.Explore($path)
+        for ($i=0; $i -lt 40 -and !$folder; $i++) {
+            Pump 100
+            foreach ($window in $shell.Windows()) {
+                if ($window.HWND -and $window.HWND -notin $old -and $window.LocationURL -and
+                    ([Uri]$window.LocationURL).LocalPath -eq $path) {
+                    $folder = $window
+                    break
+                }
+            }
+        }
+        if (!$folder) {
+            Write-Host '::notice::SKIP Explorer, no new test folder HWND'
+            return
+        }
+        $h = [IntPtr]$folder.HWND
+        $shellPid = [Fixture]::Owner($h)
+        if ($shellPid -le 0 -or (Get-Process -Id $shellPid).ProcessName -ne 'explorer' -or $h -eq [Fixture]::GetShellWindow()) {
+            throw 'Unexpected test folder owner'
+        }
+        $null = [Fixture]::ShowWindowAsync($h,9)
+        Pump 400
+        $tagged = [Fixture]::SetProp($h,'NullShell.TestFixture',[IntPtr]1)
+        if (!$tagged) { throw 'Cannot mark temporary Explorer window' }
+        $controller = Start-Process -FilePath $exe -ArgumentList "--test-windows $shellPid" -PassThru
+        Wait-For 'hosted Explorer tile' { [Fixture]::Frame($h).Width -ge $area.Width-20 }
+        $null = [Fixture]::SetForegroundWindow($h)
+        Wait-For 'focus hosted Explorer folder' { [Fixture]::GetForegroundWindow() -eq $h }
+        $style = [Fixture]::Style($h) -band 0xC40000
+        $before = [Fixture]::Cut($h)
+        [Fixture]::Command($controller.Id,$true,143)
+        Pump 400
+        if (([Fixture]::Style($h) -band 0xC40000) -ne $style) { throw 'Explorer lost its native styles' }
+        $cut = [Fixture]::GetProp($h,'NullShell.RibbonClip.v1').ToInt32()
+        if ($cut -gt 0) {
+            if ([Fixture]::Cut($h) -ne $cut) { throw 'Incorrect Explorer clip' }
+            [Fixture]::Command($controller.Id,$true,143)
+            Wait-For 'Explorer clip restored' { [Fixture]::Cut($h) -eq $before }
+            Write-Host "::notice::PASS hosted Explorer, reversible clip $cut px"
+        } else {
+            if ([Fixture]::Cut($h) -ne $before) { throw 'Unexpected change to Explorer region' }
+            Write-Host '::notice::PASS hosted Explorer, no separable ribbon, original frame preserved'
+        }
+    } finally {
+        if ($controller) {
+            if (!$controller.HasExited) {
+                [Fixture]::Command($controller.Id,$false,8)
+                Wait-For 'close Explorer controller' { $controller.HasExited }
+            }
+            $controller.Dispose()
+        }
+        if ($tagged) { $null = [Fixture]::RemoveProp($h,'NullShell.TestFixture') }
+        if ($folder -and ([Uri]$folder.LocationURL).LocalPath -eq $path) { $folder.Quit() }
+    }
+}
+
 $app = $null
 try {
     $defaults = Get-Content (Join-Path $root 'config/default.toml') -Raw
@@ -317,7 +497,13 @@ try {
         Wait-For 'standard caption off' { ([Fixture]::Style($form.Handle) -band 0xC40000) -eq 0 }
         Pump 120
     }
-    Save-Fixtures @($a,$b,$c) 'frameless'
+    # Swap while stripped, then check geometry and undo before restoring styles.
+    Select-Fixture $c
+    [Fixture]::Command($app.Id,$true,108)
+    Wait-For 'frameless swap' { $c.Top -lt $b.Top }
+    Save-Fixtures @($a,$c,$b) 'frameless'
+    [Fixture]::Command($app.Id,$true,130)
+    Wait-For 'frameless undo' { $c.Top -gt $b.Top }
     foreach ($form in @($a,$b,$c)) {
         Select-Fixture $form
         [Fixture]::Command($app.Id,$true,143)
@@ -363,3 +549,6 @@ try {
     }
     foreach ($f in $forms) { $f.Dispose() }
 }
+
+Test-Ribbon
+Test-HostedExplorer

@@ -1,5 +1,6 @@
 use super::{
     border::Border,
+    chrome,
     events::{self, Hooks, Pending},
     hint::{self, Hint},
     keys::{Action, Keys},
@@ -147,7 +148,7 @@ impl Session {
                 .iter()
                 .find(|w| w.hwnd == hwnd && w.valid())
                 .and_then(|w| w.last_target);
-            let state = match snapshot::inspect_target(hwnd, &self.screens, managed) {
+            let mut state = match snapshot::inspect_target(hwnd, &self.screens, managed) {
                 Ok(state) => state,
                 Err(e) => {
                     self.store.log("window.query_failed", e.code().0);
@@ -160,8 +161,12 @@ impl Session {
                         .state
                         .as_ref()
                         .is_some_and(|s| self.layouts[s.screen].mode() == Mode::Floating);
-                if manual {
+                if manual || state.is_none() {
+                    let was_marked = chrome::marked(hwnd);
                     w.reset_chrome();
+                    if manual && was_marked {
+                        state = snapshot::inspect(hwnd, &self.screens).ok().flatten();
+                    }
                 }
                 let before = w.active_screen();
                 let moved = w.state.as_ref().map(|s| s.outer) != state.as_ref().map(|s| s.outer);
@@ -169,7 +174,7 @@ impl Session {
                 dirty |= before != w.active_screen() || (moved && before.is_some());
                 continue;
             }
-            let Some(state) = state else {
+            let Some(mut state) = state else {
                 continue;
             };
             if pending.dragged.contains(&hwnd) {
@@ -184,8 +189,14 @@ impl Session {
                 Ok(true) => {}
             }
             // Restore our property left by an interrupted opt-in frame toggle.
-            if native::stripped(hwnd) && !native::chrome(hwnd, true) {
-                continue;
+            if chrome::marked(hwnd) {
+                if !chrome::restore(hwnd) {
+                    continue;
+                }
+                let Ok(Some(restored)) = snapshot::inspect(hwnd, &self.screens) else {
+                    continue;
+                };
+                state = restored;
             }
             let dpi = self.screens[state.screen].display.dpi;
             let id = WindowId(self.next_id);
@@ -366,7 +377,15 @@ impl Session {
             }
             Action::Undo => layout.undo(),
             _ if w.floating => false,
-            Action::Decorations => self.config.controls.decorations_toggle && w.toggle_chrome(),
+            Action::Decorations => {
+                let changed = self.config.controls.decorations_toggle
+                    && layout.mode() != Mode::Floating
+                    && w.toggle_chrome();
+                if changed && let Some(frame) = &mut self.border {
+                    let _ = frame.update(None);
+                }
+                changed
+            }
             Action::Focus(direction) | Action::Swap(direction) => {
                 let Some(to) = layout.neighbor(id, direction) else {
                     return;
@@ -452,6 +471,7 @@ impl Session {
             }
         } else {
             let why = match action {
+                Action::Decorations => "Не удалось отделить заголовок окна",
                 Action::Load(_) => "Проверьте профиль, число и размеры окон",
                 Action::Save(_) => "Не удалось записать профиль",
                 Action::Undo => "Нет изменений для отмены",
