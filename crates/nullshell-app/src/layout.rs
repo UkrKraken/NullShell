@@ -276,11 +276,7 @@ impl Layout {
                 next.pattern = None;
             }
             Balance => {
-                if next.pattern.is_some() {
-                    next.arrange()
-                } else {
-                    tree.balance()
-                }
+                tree.balance();
             }
             Lock(id) => {
                 if self.tile(id).is_none() {
@@ -535,10 +531,14 @@ mod editing_tests {
         assert!(other.load(&shape));
         assert_eq!(other.tiles, d.tiles);
         other.edit(Edit::Balance);
-        assert_eq!(
-            other.tile(B).unwrap().width(),
-            three().tile(B).unwrap().width()
-        );
+        let areas: Vec<_> = other
+            .tiles
+            .iter()
+            .map(|t| t.rect.width() * t.rect.height())
+            .collect();
+        let min = areas.iter().min().unwrap();
+        let max = areas.iter().max().unwrap();
+        assert!(max - min < max / 50);
     }
     #[test]
     fn smart_gaps_remove_only_the_single_outer_margin() {

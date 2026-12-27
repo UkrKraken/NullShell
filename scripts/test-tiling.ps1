@@ -10,6 +10,8 @@ $exe = Join-Path $root 'dist\unpacked\NullShell.exe'
 $profileDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'NullShell'
 $areaLog = Join-Path $profileDir 'nullshell.log'
 Add-Type -AssemblyName System.Windows.Forms
+[Windows.Forms.Application]::SetUnhandledExceptionMode([Windows.Forms.UnhandledExceptionMode]::ThrowException)
+Write-Host '::notice::Starting isolated tiling tests'
 Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -72,6 +74,12 @@ function New-Fixture([int]$Id, [bool]$Tagged = $true) {
     $f.BackColor = [Drawing.Color]::FromArgb(15,15,16)
     $f.ForeColor = [Drawing.Color]::White
     $f.Font = [Drawing.Font]::new('Consolas',14)
+    # Do not enter the test form's system menu loop on a lone Alt release.
+    $f.KeyPreview = $true
+    $f.Add_KeyUp({
+        param($sender, $e)
+        if ($e.KeyCode -eq [Windows.Forms.Keys]::Menu) { $e.Handled = $true }
+    })
     $f.Add_Paint({
         param($sender, $eventArgs)
         $r = [Fixture]::Frame($sender.Handle)
@@ -86,11 +94,16 @@ function New-Fixture([int]$Id, [bool]$Tagged = $true) {
     return $f
 }
 
+function Report-Step([string]$Step) {
+    Write-Host $Step
+    $Step | Add-Content (Join-Path $root 'dist/tiling-checks.txt')
+}
 function Wait-For([string]$Step,[scriptblock]$Check) {
+    Report-Step "Check $Step"
     $deadline = [DateTime]::UtcNow.AddSeconds(8)
     do {
         [Windows.Forms.Application]::DoEvents()
-        if (& $Check) { Write-Host "PASS $Step"; return }
+        if (& $Check) { Report-Step "PASS $Step"; return }
         Start-Sleep -Milliseconds 8
     } while ([DateTime]::UtcNow -lt $deadline)
     throw "Timed out at $Step"
@@ -120,7 +133,8 @@ function Invoke-Chord($Form, [byte]$Key) {
     }
 }
 
-function Invoke-Drag($Form,[int]$X,[int]$Y,[int]$TX,[int]$TY,[switch]$Right,[switch]$Gap) {
+function Invoke-Drag($Form,[int]$X,[int]$Y,[int]$TX,[int]$TY,[switch]$Right,[switch]$Gap,[switch]$Cancel) {
+    Report-Step "Drag right=$Right gap=$Gap cancel=$Cancel"
     Select-Fixture $Form
     $down = if ($Right) { 8 } else { 2 }
     $up = if ($Right) { 16 } else { 4 }
@@ -133,11 +147,18 @@ function Invoke-Drag($Form,[int]$X,[int]$Y,[int]$TX,[int]$TY,[switch]$Right,[swi
         if (!$Gap) { [Fixture]::Key(0x12,0,0,0) }
         Pump 60
         [Fixture]::Button($down,0,0,0,0)
+        Report-Step "Button down"
         Pump 70
         [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($TX,$TY)
         Pump 100
+        if ($Cancel) {
+            [Fixture]::Key(0x12,0,2,0)
+            try { [Fixture]::Key(0x1b,0,0,0); Pump 90 }
+            finally { [Fixture]::Key(0x1b,0,2,0) }
+        }
     } finally {
         [Fixture]::Button($up,0,0,0,0)
+        Report-Step "Button up"
         if (!$Gap) { [Fixture]::Key(0x12,0,2,0) }
     }
     Pump 100
@@ -171,6 +192,7 @@ try {
     $defaults.Replace('decorations_toggle = false','decorations_toggle = true') | Set-Content (Join-Path $profileDir 'config.toml') -Encoding utf8NoBOM
     $untagged = New-Fixture 4 $false
     $a = New-Fixture 1
+    Write-Host "::notice::Opening fixture controller"
     $app = Start-Process -FilePath $exe -ArgumentList "--test-windows $PID" -PassThru
     Wait-For 'initial layout' { [Fixture]::Frame($a.Handle).Width -ge $area.Width-20 }
     $b = New-Fixture 2
@@ -253,6 +275,27 @@ try {
     Wait-For 'drop above left window' { $c.Top -lt $a.Top -and $c.Left -eq $a.Left }
     [Fixture]::Command($app.Id,$true,130)
     Wait-For 'undo edge drop' { $c.Bounds.Equals($original) }
+    Pump 550
+    Invoke-Drag $c $cx $cy $ax $ay -Cancel
+    if (!$c.Bounds.Equals($original)) { throw 'Esc failed to cancel drag' }
+    Pump 550
+    Select-Fixture $c
+    [Windows.Forms.Cursor]::Position = [Drawing.Point]::new($cx,$cy)
+    try {
+        [Fixture]::Key(0x12,0,0,0)
+        Pump 60
+        foreach ($click in 1..2) {
+            [Fixture]::Button(2,0,0,0,0)
+            [Fixture]::Button(4,0,0,0,0)
+            Pump 50
+        }
+    } finally {
+        [Fixture]::Key(0x12,0,2,0)
+    }
+    Wait-For 'Alt double click' { $c.Width -ge $area.Width -and $c.Height -ge $area.Height }
+    [Fixture]::Command($app.Id,$true,135)
+    Wait-For 'restore after double click' { $c.Bounds.Equals($original) }
+    Select-Fixture $c
     [Fixture]::Command($app.Id,$true,143)
     Wait-For 'standard caption off' { ([Fixture]::Style($c.Handle) -band 0xC40000) -eq 0 }
     Pump 140

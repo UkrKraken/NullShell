@@ -74,7 +74,7 @@ pub struct Window {
     pub blocked: bool,
     original: Option<WINDOWPLACEMENT>,
     plain: bool,
-    last_target: Option<Rect>,
+    pub(super) last_target: Option<Rect>,
 }
 
 fn minimum(hwnd: HWND, dpi: u32) -> Result<Size> {
@@ -221,8 +221,8 @@ impl Window {
         }
     }
     pub fn restore(&mut self, screens: &[Monitor], store: &Store) {
+        let managed = self.last_target.take();
         self.reset_chrome();
-        self.last_target = None;
         let Some(mut p) = self.original.take() else {
             return;
         };
@@ -234,7 +234,7 @@ impl Window {
         unsafe {
             if !IsWindowVisible(self.hwnd).as_bool()
                 || IsHungAppWindow(self.hwnd).as_bool()
-                || snapshot::fullscreen(self.hwnd, screens)
+                || snapshot::fullscreen(self.hwnd, screens, managed)
             {
                 store.log("restore.skipped", 0);
                 return;
@@ -277,7 +277,7 @@ fn outer_target(s: &Observed, t: Rect) -> RECT {
     }
 }
 
-fn near(frame: RECT, t: Rect) -> bool {
+pub(super) fn near(frame: RECT, t: Rect) -> bool {
     frame.left.abs_diff(t.left) <= 2
         && frame.top.abs_diff(t.top) <= 2
         && frame.right.abs_diff(t.right) <= 2
@@ -299,7 +299,7 @@ pub fn apply(
         if !win.valid() {
             continue;
         }
-        let Ok(Some(now)) = snapshot::inspect(win.hwnd, screens) else {
+        let Ok(Some(now)) = snapshot::inspect_target(win.hwnd, screens, win.last_target) else {
             win.observe(None, false);
             changed = true;
             continue;
@@ -367,7 +367,9 @@ pub fn apply(
         if !win.valid() {
             continue;
         }
-        let state = snapshot::inspect(win.hwnd, screens).ok().flatten();
+        let state = snapshot::inspect_target(win.hwnd, screens, Some(target))
+            .ok()
+            .flatten();
         if state.as_ref().is_some_and(|s| near(s.frame, target)) {
             win.last_target = Some(target);
         } else if state.is_some() {

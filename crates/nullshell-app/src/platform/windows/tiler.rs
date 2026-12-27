@@ -142,7 +142,12 @@ impl Session {
             {
                 continue;
             }
-            let state = match snapshot::inspect(hwnd, &self.screens) {
+            let managed = self
+                .windows
+                .iter()
+                .find(|w| w.hwnd == hwnd && w.valid())
+                .and_then(|w| w.last_target);
+            let state = match snapshot::inspect_target(hwnd, &self.screens, managed) {
                 Ok(state) => state,
                 Err(e) => {
                     self.store.log("window.query_failed", e.code().0);
@@ -193,7 +198,13 @@ impl Session {
                 Err(e) => self.store.log("window.inaccessible", e.code().0),
             }
         }
-        let paused = snapshot::fullscreen(native::foreground(), &self.screens);
+        let fg = native::foreground();
+        let managed = self
+            .windows
+            .iter()
+            .find(|w| w.hwnd == fg && w.valid())
+            .and_then(|w| w.last_target);
+        let paused = snapshot::fullscreen(fg, &self.screens, managed);
         if !paused && (dirty || self.suspended) {
             self.reflow();
         }

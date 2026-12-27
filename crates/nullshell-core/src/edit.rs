@@ -111,7 +111,7 @@ impl Node {
         }
     }
 
-    fn balance(&mut self) {
+    fn balance(&mut self) -> usize {
         if let Self::Split {
             first,
             second,
@@ -119,9 +119,12 @@ impl Node {
             ..
         } = self
         {
-            *ratio = Ratio::HALF;
-            first.balance();
-            second.balance();
+            let a = first.balance();
+            let b = second.balance();
+            *ratio = Ratio((a as f64 / (a + b) as f64).clamp(0.15, 0.85));
+            a + b
+        } else {
+            1
         }
     }
     fn ordered(&self, out: &mut Vec<Node>) {
@@ -221,7 +224,7 @@ impl Workspace {
     }
     pub fn balance(&mut self) {
         if let Some(n) = &mut self.root {
-            n.balance()
+            n.balance();
         }
     }
     pub fn arrange(&mut self, pattern: Pattern) {

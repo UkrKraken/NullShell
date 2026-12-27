@@ -111,11 +111,25 @@ unsafe extern "system" fn window(hwnd: HWND, param: LPARAM) -> BOOL {
     BOOL(1)
 }
 
-pub fn fullscreen(hwnd: HWND, screens: &[Monitor]) -> bool {
+pub fn fullscreen(hwnd: HWND, screens: &[Monitor], managed: Option<Rect>) -> bool {
     // SAFETY: queries only, and never dereference the window handle.
     unsafe {
         let mut r = RECT::default();
         let h = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
+        // Without a taskbar, a Monocle target can exactly fill rcMonitor.
+        // Only exempt our own verified target with matching window identity.
+        if let Some(expected) = managed
+            && DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_EXTENDED_FRAME_BOUNDS,
+                std::ptr::from_mut(&mut r).cast(),
+                size_of::<RECT>() as u32,
+            )
+            .is_ok()
+            && super::native::near(r, expected)
+        {
+            return false;
+        }
         hwnd != GetShellWindow()
             && !IsIconic(hwnd).as_bool()
             && !IsZoomed(hwnd).as_bool()
@@ -129,6 +143,14 @@ fn covers(r: RECT, b: RECT) -> bool {
 }
 
 pub fn inspect(hwnd: HWND, screens: &[Monitor]) -> Result<Option<Observed>> {
+    inspect_target(hwnd, screens, None)
+}
+
+pub fn inspect_target(
+    hwnd: HWND,
+    screens: &[Monitor],
+    managed: Option<Rect>,
+) -> Result<Option<Observed>> {
     // SAFETY: only read-only queries on the borrowed top-level window.
     // All output buffers are sized for the requested Win32 structures.
     unsafe {
@@ -203,7 +225,10 @@ pub fn inspect(hwnd: HWND, screens: &[Monitor]) -> Result<Option<Observed>> {
             size_of::<RECT>() as u32,
         )?;
         let b = screens[screen].bounds;
-        if r.right <= r.left || r.bottom <= r.top || covers(r, b) {
+        if r.right <= r.left
+            || r.bottom <= r.top
+            || (covers(r, b) && !managed.is_some_and(|t| super::native::near(r, t)))
+        {
             return Ok(None);
         }
         let mut now = 0;

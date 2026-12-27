@@ -39,8 +39,15 @@ jobs:
         timeout-minutes: 3
         run: ./scripts/capture-preview.ps1
       - name: Test native tiling and restoration on disposable windows
-        timeout-minutes: 3
+        timeout-minutes: 1
         run: ./scripts/test-tiling.ps1
+      - name: Report last fixture checks
+        if: always()
+        run: |
+          if (Test-Path dist/tiling-checks.txt) {
+            $recent = (Get-Content dist/tiling-checks.txt -Tail 10) -join ' | '
+            Write-Host "::notice::$recent"
+          }
       - name: Upload verified window captures
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
