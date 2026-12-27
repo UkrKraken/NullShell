@@ -8,7 +8,7 @@ if ($env:RUNNER_OS -ne 'Windows' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted'
 }
 
 $root = Split-Path -Parent $PSScriptRoot
-$exe = Join-Path $root 'target\x86_64-pc-windows-msvc\release\nullshell.exe'
+$exe = Join-Path $root 'dist\unpacked\NullShell.exe'
 $dest = Join-Path $root 'dist\preview'
 $profileDir = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) 'NullShell'
 if (Test-Path -LiteralPath $profileDir) { throw 'A NullShell profile already exists.' }
